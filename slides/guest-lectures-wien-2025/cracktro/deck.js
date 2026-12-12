@@ -44,7 +44,7 @@
 
   CracktroDeck.create({
     width: 1920, height: 1080, scheme: "dark", themes, sound,
-    bands: content.bands,
+    bands: Object.fromEntries(Object.entries(content.bands).map(([group, { captions, ...band }]) => [group, band])),
     solo: { intro: "Inside Z3", finale: "Read and build" },
     last: "finale",
     type: {
@@ -67,6 +67,12 @@
         dark: { pattern: "none", glow: 0, drift: 0 },
         sound: { music: false }
       }
+    },
+    captions: {
+      scripts: Object.fromEntries([
+        ...content.slides.map(d => [d.id, d.captions]),
+        ...Object.values(content.bands).map(d => [d.id, d.captions])
+      ])
     },
     tours: {
       overview: {
@@ -215,6 +221,7 @@
         const labels = d.trace.map(([label], i) => h("div", { class: "z3-trace-label" }, `${i + 1}. ${label}`));
         const caption = h("p", { class: "z3-trace-caption" });
         const code = block("");
+        const context = d.states && h("p", { class: "z3-state" });
         const live = h("div", { "aria-live": "polite", "aria-atomic": "true" }, caption, code);
         let step = 0;
         const paint = n => {
@@ -226,11 +233,13 @@
           });
           caption.textContent = `${step + 1} / ${d.trace.length} / ${d.trace[step][0]}`;
           code.firstChild.textContent = d.trace[step][1];
+          if (context) context.textContent = d.states[step];
         };
         paint(0);
         return {
           el: h("div", { class: "z3-trace" }, h("div", { class: "z3-trace-nav" }, ...labels),
             h("div", { class: "z3-body" }, live,
+              context,
               h("div", {},
                 button("Previous step", () => { if (step > 0) paint(step - 1); }),
                 " ",
@@ -245,6 +254,74 @@
           }
         };
       };
+      const enumeration = d => {
+        const tuples = [[0, 0], [1, 0], [0, 1], [1, 1]];
+        const cells = tuples.map(([x, y]) => h("div", { class: "z3-tuple" }, `(${x}, ${y})`));
+        const status = result();
+        const el = h("div", { class: "z3-columns" }, block(d.code),
+          h("div", { class: "z3-body" },
+            h("div", { class: "z3-tuples", role: "group", "aria-label": "Observable pairs (x,y)" }, ...cells), status));
+        let step = 0;
+        const paint = n => {
+          step = n;
+          cells.forEach((cell, i) => {
+            cell.classList.toggle("blocked", i < step);
+            cell.classList.toggle("witness", i === step);
+            cell.setAttribute("aria-label", `(${tuples[i].join(", ")}): ${i < step ? "blocked" : i === step ? "current witness" : "remaining"}`);
+          });
+          status.textContent = step === 4 ? "All four pairs blocked.\nNext check: unsat." :
+            `Witness: (${tuples[step].join(", ")})\n${4 - step} observable pairs remain.`;
+        };
+        paint(0);
+        return { el, hooks: {
+          enter: dir => paint(dir < 0 ? 4 : 0),
+          onNext: () => { if (step === 4) return false; paint(step + 1); return true; },
+          onPrev: () => { if (step === 0) return false; paint(step - 1); return true; },
+          steps: () => [step, 4], still: () => paint(4), describe: () => status.textContent
+        } };
+      };
+      const invariant = d => {
+        const nodes = [];
+        const labels = ["Initiation: Reach(0)", "Consecution: x < 10 permits x + 1", "Safety: x > 10 is outside the invariant"];
+        const caption = h("p", { class: "z3-state" }, labels[0]);
+        const plot = s("svg", { class: "z3-invariant", viewBox: "0 0 760 330", role: "img", "aria-label": labels.join(". ") });
+        plot.append(s("rect", { x: 25, y: 70, width: 580, height: 145, rx: 24, class: "region" }));
+        plot.append(s("text", { x: 40, y: 45 }, "Invariant: 0 <= x <= 10"));
+        for (let x = 0; x <= 11; x++) {
+          const cx = 50 + x * 53;
+          if (x < 10) plot.append(s("path", { class: "transition", d: `M${cx + 16} 140h21m-7 -6l7 6-7 6` }));
+          const node = s("circle", { cx, cy: 140, r: 16, class: x === 11 ? "bad-state" : "reachable-state" });
+          nodes.push(node);
+          plot.append(node, s("text", { x: cx, y: 184, "text-anchor": "middle" }, String(x)));
+        }
+        plot.append(s("text", { x: 40, y: 253 }, "At x = 10: the guard is false."));
+        plot.append(s("text", { x: 620, y: 95 }, "Bad"));
+        const el = h("div", { class: "z3-columns" }, block(d.code), h("div", { class: "z3-body" }, plot, caption));
+        const hooks = reveal(el, 3, { onStep: step => {
+          caption.textContent = labels[Math.max(0, step - 1)];
+          nodes.forEach((node, i) => node.classList.toggle("emphasis", step === 1 ? i === 0 : step === 2 ? i <= 10 : i === 11));
+        } });
+        return { el, hooks };
+      };
+      const weights = d => {
+        const plot = s("svg", { class: "z3-weight-chart", viewBox: "0 0 640 410", role: "img",
+          "aria-label": "For x=0,1,2 the satisfied soft weight is 3; x=3 gives 0; x=4,5 give 1. All six values satisfy the hard bounds." });
+        plot.append(s("text", { x: 30, y: 30 }, "Satisfied soft weight"));
+        for (let n = 0; n <= 3; n++) plot.append(
+          s("path", { class: "chart-grid", d: `M55 ${320 - n * 75}h555` }),
+          s("text", { x: 26, y: 328 - n * 75 }, String(n)));
+        [3, 3, 3, 0, 1, 1].forEach((value, x) => {
+          plot.append(s("rect", { x: 75 + x * 88, y: 320 - value * 75, width: 52,
+            height: value * 75, class: value === 3 ? "best-bar" : "other-bar", "data-step": x < 3 ? 2 : 1 }));
+          plot.append(s("text", { x: 101 + x * 88, y: 360, "text-anchor": "middle" }, String(x)));
+        });
+        plot.append(s("text", { x: 608, y: 360 }, "x"));
+        const el = h("div", { class: "z3-columns" }, block(d.code),
+          h("div", { class: "z3-body" }, plot,
+            h("p", { class: "z3-legend", "data-step": 1 }, "Hard bounds permit every displayed value."),
+            h("p", { class: "z3-state", "data-step": 2 }, "x <= 2 earns weight 3; x >= 4 earns only 1.")));
+        return { el, hooks: reveal(el, 2) };
+      };
       return content.slides.map(d => {
         const kicker = h("p", { class: "z3-kicker" }, d.kicker || {
           search: "01-02 / Models and search", theories: "03-05 / Theory solvers",
@@ -258,13 +335,25 @@
         const el = h("section", { class: `slide z3-slide${d.kind === "title" ? " z3-title" : ""}`, style: { "--accent": colors[d.group] } }, header, body);
         let hooks = {};
         let labReading = "";
+        if (d.example) body.append(h("p", { class: "z3-example" }, `Illustrative / ${d.example}`));
         if (d.kind === "title") {
           body.append(h("p", { class: "z3-intro" }, d.text),
+            h("div", { class: "z3-opening", "aria-label": "Illustrative witness and conflict" },
+              h("div", {}, h("span", {}, "x >= 2, y >= 1, x + y <= 5"), h("strong", {}, "(2, 1) is a witness")),
+              h("div", { "data-step": 1 }, h("span", {}, "Now require x + y <= 2"), h("strong", {}, "No witness: the bounds need 3"))),
             h("p", { class: "z3-controls-help" }, "Right / Space: advance   G: map   /: search   N: notes"),
             h("p", { class: "z3-controls-help" }, "T: skin   Q: motion   M: opt-in sound   F: fullscreen"));
+          hooks = reveal(el, 1);
+          labReading = "Illustrative opening: x >= 2, y >= 1, x+y <= 5 admits (2,1); tightening the budget to 2 contradicts x+y >= 3.";
         } else if (d.kind === "map") {
           body.append(h("nav", { class: "z3-lecture-map", "aria-label": "Lecture topics" },
-            ...lectureMap.map(([n, title, id]) => h("a", { href: `#${id}` }, h("span", {}, n), h("span", {}, title)))));
+            ...[
+              ["Ask", ["01", "02"]], ["Interpret", ["03", "04", "05"]], ["Program", ["06"]],
+              ["Combine", ["07", "08"]], ["Improve", ["09", "10"]]
+            ].map(([label, ids], i) => h("div", { class: "z3-map-stage" },
+              h("strong", {}, `${i + 1} / ${label}`),
+              h("div", {}, ...lectureMap.filter(([n]) => ids.includes(n)).map(([n, title, id]) =>
+                h("a", { href: `#${id}` }, h("span", {}, n), h("span", {}, title))))))));
         } else if (d.kind === "trace") {
           const built = trace(d);
           body.append(built.el);
@@ -273,8 +362,31 @@
           const built = { models, arrays, optimization }[d.kind]();
           body.append(built.el);
           labReading = built.reading;
+        } else if (d.kind === "comparison") {
+          const table = h("table", { class: "z3-comparison" },
+            h("thead", {}, h("tr", {}, ...d.columns.map(label => h("th", { scope: "col" }, label)))),
+            h("tbody", {}, ...d.rows.map((row, i) => h("tr", { "data-step": i + 1 },
+              ...row.map((text, col) => h(col === 0 ? "th" : "td", col === 0 ? { scope: "row" } : {}, text))))));
+          body.append(table);
+          hooks = reveal(el, d.rows.length);
+        } else if (d.kind === "derivation") {
+          body.append(h("div", { class: "z3-derivation" },
+            ...d.equations.map(([label, equation], i) => h("div", { "data-step": i + 1 },
+              h("span", {}, label), h("strong", {}, equation)))));
+          hooks = reveal(el, d.equations.length);
+        } else if (["enumeration", "invariant", "weights"].includes(d.kind)) {
+          const built = { enumeration, invariant, weights }[d.kind](d);
+          body.append(built.el);
+          hooks = built.hooks;
+          labReading = {
+            enumeration: "The illustrative order blocks (0,0), (1,0), (0,1), (1,1). Each clause excludes just that pair; after four blocks the finite domain has no models.",
+            invariant: "The invariant includes states 0 through 10. State 0 initiates it; every enabled successor stays in it. The guard is false at 10, and bad state 11 lies outside.",
+            weights: "For x=0,1,2 the satisfied soft weight is 3; x=3 earns 0; x=4,5 earn 1. All displayed values satisfy the hard bounds. Any of 0,1,2 is optimal."
+          }[d.kind];
         } else {
-          const cards = d.cards && h("div", { class: "z3-cards" }, ...d.cards.map(c => card(c)));
+          const staged = d.staged || d.kind === "protocol";
+          const cards = d.cards && h("div", { class: `z3-cards${d.kind === "protocol" ? " z3-protocol" : ""}` },
+            ...d.cards.map((c, i) => card(c, staged ? { "data-step": i + 1 } : {})));
           if (d.code && cards) body.append(h("div", { class: "z3-columns" }, block(d.code), cards));
           else if (d.code) body.append(block(d.code));
           else if (cards && !d.flow) body.append(cards);
@@ -287,8 +399,13 @@
               }));
             body.append(flow);
             if (cards) body.append(cards);
+            if (d.loop) body.append(h("figure", { class: "z3-return", "data-step": d.flow.length },
+              s("svg", { viewBox: "0 0 1600 70", role: "img", "aria-label": "Learning feeds back to the next decision" },
+                s("path", { d: "M1500 5V50H100V5M85 20L100 5l15 15" })),
+              h("figcaption", {}, d.loop)));
             hooks = reveal(el, d.flow.length);
           }
+          if (staged) hooks = reveal(el, d.cards.length);
           if (d.kind === "reading") {
             body.append(h("p", {}, h("a", { href: "../projects.md" }, "Project ideas"), " / ",
               h("a", { href: "../replay.html" }, "Incremental preprocessing"), " / ",
@@ -306,9 +423,12 @@
           ...(d.code ? [{ type: "code", text: d.code }] : []),
           ...(d.cards || []).map(([title, text]) => ({ type: "text", text: `${title}: ${text}` })),
           ...(d.flow || []).map(([title, text]) => ({ type: "text", text: `${title}: ${text}` })),
+          ...(d.rows || []).map(row => ({ type: "text", text: row.join(" / ") })),
+          ...(d.equations || []).map(([label, equation]) => ({ type: "text", text: `${label}: ${equation}` })),
+          ...(d.states || []).map(text => ({ type: "text", text })),
           ...(d.trace || []).map(([title, text]) => ({ type: "code", text: `${title}\n${text}` })),
           ...(d.kind === "map" ? lectureMap.map(([n, title]) => ({ type: "text", text: `Lecture ${n}: ${title}` })) : []),
-          ...[d.text, labReading, d.callout].filter(Boolean).map(text => ({ type: "text", text })),
+          ...[d.text, d.example, labReading, d.loop, d.callout].filter(Boolean).map(text => ({ type: "text", text })),
           { type: "text", text: "Sources: " + (d.sources || []).map(key => {
             const [name, href] = source(key);
             return `${name}: ${new URL(href, location.href).href}`;

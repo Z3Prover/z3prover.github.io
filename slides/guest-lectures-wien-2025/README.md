@@ -22,6 +22,35 @@ repository root, then open
 No build step or external runtime service is required.
 Edit `cracktro/content.js` for the shared slide content and notes,
 `cracktro/deck.js` for interactions, and `cracktro/styles.css` for the presentation.
+Captions for all slides and band headers live in `content.js`; **C** enables them
+in kiosk mode.
+
+### Story Rank maintenance
+
+`cracktro/slides.md` stores the per-slide Story Rank rubric scores, explanations
+and fingerprints, including the title and all band headers. These are editorial
+assessments, not measured solver performance. Teaching examples are labeled
+illustrative, and no author-nominated calibration slides were available.
+
+From the lecture directory, use Node.js to synchronize maintenance metadata:
+
+```powershell
+node .\cracktro\story.mjs --out "$env:TEMP\z3-story-rank"
+node .\cracktro\story.mjs --check
+```
+
+Use the **v0.4.1** Cracktro `story/rank-extract.js` in a dedicated full-motion
+preview (`?motion=1`, browser reduced motion disabled), reviewing both first and
+final frames. Pass its extraction to `story/rank.mjs signals` with
+`--slides .\cracktro\slides.md --deck "$env:TEMP\z3-story-rank\source.js"`.
+Score every slide, including headers; run `rank --all`, revise anything below 80,
+re-extract, and use `store` to write fresh Rank fields. Keep extracts, screenshots
+and score JSON in temporary/session storage, not in this repository.
+`story.mjs` preserves tool-written ranks verbatim; it never scores slides.
+Its generated source includes the shared renderer, CSS and runtime hash in every
+slide fingerprint, so shared changes invalidate dependent ranks. After storing,
+run `signals` again without `--fresh` to confirm all scores are current.
+
 Cracktro runtime/font assets are vendored from the MIT-licensed
 [v0.4.1 release](https://github.com/githubnext/cracktro/releases/tag/v0.4.1);
 the font licenses are included alongside the fonts. The runtime archive SHA-256 is
